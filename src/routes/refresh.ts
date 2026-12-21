@@ -11,12 +11,17 @@ import {
 } from '@/lib/errors.js';
 
 export default async (app: FastifyInstance) => app.get('', { schema }, h);
-
 type FastifyUserDataReturnType = ReturnType<
     FastifyJWTSimpleDecorator['authUser']
 >;
+
 interface JWTPayloadData extends FastifyUserDataReturnType {
     isRefresh?: boolean;
+}
+
+interface JWTPayloadDataWithInternals extends JWTPayloadData {
+    iat: number | undefined;
+    exp: number | undefined;
 }
 
 const h = async (req: FastifyRequest, rep: FastifyReply) => {
@@ -47,12 +52,20 @@ const h = async (req: FastifyRequest, rep: FastifyReply) => {
     const isBlacklisted = req.server.fjs.jwtBannedRefresh.get(sha);
     if (isBlacklisted) return new FST_JWT_REFRESH_BANNED();
 
-    // generate new access token
-    delete oldToken.isRefresh;
-    const token = req.server.jwt.sign(oldToken, {
+    // decode and remove internal fields
+    const decodedToken = req.server.jwt.decode(refreshCookie);
+    if (typeof decodedToken !== 'object' || decodedToken === null) {
+        return new FST_JWT_REFRESH_INVALID();
+    }
+    const userData = { ...decodedToken } as JWTPayloadDataWithInternals;
+    delete userData.isRefresh;
+    delete userData.iat;
+    delete userData.exp;
+
+    // generate new token with userData
+    const token = await rep.jwtSign(userData, {
         expiresIn: `${req.server.fjs.expiration.token}s`
     });
-    // send new access token
 
     rep.setSCookie(
         'jwtToken',
